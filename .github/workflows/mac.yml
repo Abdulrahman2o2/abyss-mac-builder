@@ -1,0 +1,70 @@
+name: Mac build host
+
+# Opens a temporary Mac that the Unreal editor on the Windows PC uses as its iOS build machine
+# (Unreal remote build over SSH). The game files are sent over SSH while it runs and are never
+# stored in this repository. It closes when the PC writes ~/done, or after 5.5 hours.
+on:
+  workflow_dispatch:
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 345
+    steps:
+      - name: Pick the newest Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$X"
+          xcodebuild -version
+
+      - name: SSH access for the PC (key only)
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGnTDqYpHp1MPYK36nxgg/CLv9aHhTCydG5etYDx5d6k abyss-mac-builder" >> ~/.ssh/authorized_keys
+          chmod 600 ~/.ssh/authorized_keys
+          sudo sed -i '' 's/^#*PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config || true
+          echo "PasswordAuthentication no" | sudo tee -a /etc/ssh/sshd_config >/dev/null
+          echo "KbdInteractiveAuthentication no" | sudo tee -a /etc/ssh/sshd_config >/dev/null
+          sudo launchctl enable system/com.openssh.sshd || true
+          sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist || true
+          sleep 2; nc -z localhost 22 && echo "sshd up for user $(whoami)"
+
+      - name: Tools
+        run: |
+          brew install rsync cloudflared bore-cli
+          pip3 install --break-system-packages codemagic-cli-tools || pip3 install codemagic-cli-tools
+
+      - name: App Store signing
+        env:
+          APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          CERTIFICATE_PRIVATE_KEY: ${{ secrets.CERTIFICATE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          # The upload step later runs over SSH, so the key is kept in a private file on this runner only.
+          umask 077
+          {
+            printf 'export APP_STORE_CONNECT_KEY_IDENTIFIER=%q\n' "$APP_STORE_CONNECT_KEY_IDENTIFIER"
+            printf 'export APP_STORE_CONNECT_ISSUER_ID=%q\n' "$APP_STORE_CONNECT_ISSUER_ID"
+            printf 'export APP_STORE_CONNECT_PRIVATE_KEY=%q\n' "$APP_STORE_CONNECT_PRIVATE_KEY"
+          } > ~/.asc_env
+          keychain initialize
+          app-store-connect fetch-signing-files com.abdulrahman.abysshunters --type IOS_APP_STORE --create --certificate-key=@env:CERTIFICATE_PRIVATE_KEY
+          keychain add-certificates
+          keychain list-certificates | grep -i "common_name\|Apple Distribution" || true
+          ls -la ~/Library/MobileDevice/Provisioning\ Profiles/
+
+      - name: Open the tunnels and wait for the PC
+        run: |
+          cloudflared tunnel --no-autoupdate --url ssh://localhost:22 > ~/cf.log 2>&1 &
+          bore local 22 --to bore.pub > ~/bore.log 2>&1 &
+          sleep 15
+          echo "CLOUDFLARE: $(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' ~/cf.log | head -1)"
+          echo "BORE: $(grep -o 'bore.pub:[0-9]*' ~/bore.log | head -1)"
+          for i in $(seq 1 1980); do
+            [ -f ~/done ] && break
+            if [ $((i % 60)) -eq 0 ]; then echo "waiting $((i/6)) min"; echo "BORE: $(grep -o 'bore.pub:[0-9]*' ~/bore.log | tail -1)"; fi
+            sleep 10
+          done
+          echo "closing"
