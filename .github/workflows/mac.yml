@@ -5,10 +5,14 @@ name: Mac build host
 # stored in this repository. It closes when the PC writes ~/done, or after 5.5 hours.
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner label
+        default: macos-15
 
 jobs:
   mac:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 345
     steps:
       - name: Pick the newest Xcode
