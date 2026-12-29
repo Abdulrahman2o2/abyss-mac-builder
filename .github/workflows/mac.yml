@@ -43,8 +43,8 @@ jobs:
           curl -fsSL "https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-$BA-apple-darwin.tar.gz" | tar -xz -C ~/bin
           curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-$CA.tgz" | tar -xz -C ~/bin
           chmod +x ~/bin/*; echo "$HOME/bin" >> "$GITHUB_PATH"
-          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 brew install rsync || echo "brew rsync failed, using system rsync"
-          pip3 install --break-system-packages codemagic-cli-tools || pip3 install codemagic-cli-tools
+          # No Homebrew rsync: Unreal uploads its own rsync to the Mac, and Homebrew compiles it from source on Intel.
+          pip3 install --prefer-binary --break-system-packages codemagic-cli-tools || pip3 install codemagic-cli-tools
 
       - name: App Store signing
         env:
